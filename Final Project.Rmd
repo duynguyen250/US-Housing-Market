@@ -1,0 +1,317 @@
+---
+title: "Final Project"
+author: "Duy Nguyen"
+date: "2025-05-16"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(ggplot2)
+```
+
+## Data Processing and Cleaning
+
+```{r read data}
+df = read.csv("realtor-data.zip.csv")
+summary(df)
+
+```
+The data gas 2226382 rows and 12 columns, each row represent a property listed on realtor.com. Here are the description of each features.
+1. brokered_by (numerical, integer): unique identifier of a broker
+2. status (categorical, 3 categories): The status of the property
+3. price (numerical): Sale price of the property
+4. bed (numerical): number of beds
+5. bath (numerical): number of bathrooms
+6. acre_lot (numerical): property land size in acre
+7. street (categorical, 2001359 categories ): categorically encoded street address 
+8. city (categorical, 20099 categories): city name
+9. state (categorical, ): state name
+10. zip_code (numerical): zip code
+11. house_size (numerical): the livable area
+12. prev_sold_data: previously sold date
+
+We will drop prev_sold_data because our analysis exclude time factor. Since brokered_by and street are encoded for privacy reason, we will also remove them from our analysis. 
+```{r missing value check}
+df = df[,c(-1,-12,-7)]
+data.frame(count = colSums(is.na(df)), prop= colSums(is.na(df))/dim(df)[1] * 100)
+```
+There are missing values presented in our data. For simplicity, we will remove rows with missing values.
+```{r remove missing values}
+df_clean = na.omit(df)
+summary(df_clean)
+```
+For character features there might be empty string, I will check for empty strings and remove those rows.
+```{r empty strings}
+for (name in colnames(df_clean)){
+  if (class(df_clean[[name]]) == "character") {
+    print(paste(name, sum(df_clean[[name]] == "")))
+  }  
+}
+# city has empty strings
+
+# Remove 280 empty string out of city 
+
+df_clean = df_clean[df_clean$city != "",]
+```
+Cleaning removed almost half of the rows from 2226382 to 1354105 rows. However, this is still a significant amount to work with. 
+
+## Exploratory Data Analysis
+
+### Categorical
+
+```{r status}
+
+# Status
+df_clean |> count(status) |> mutate(percent = n/sum(n)*100)
+```
+After removing the missing values, the factor reduces to just two categories: for_sale and sold.
+
+```{r city}
+
+df_clean |> count(city) |> mutate(percent = n/sum(n)*100) |> arrange(desc(n))
+```
+There are a totle of 17,142 unique cities in the dataset. Interestingly, Houston has the most number properties which 3 times more than the second place city.
+```{r state}
+
+df_clean |> count(state) |> mutate(percent = n/sum(n)*100) |> arrange(desc(n))
+
+#df_clean |> count(state) |> mutate(percent = n/sum(n)*100) |> slice_max(n,n=10) |> summarise(sum(percent))
+```
+There are 50 states in the, 3 territoies (Guam, Virgin Islands, Puerto Rico), and D.C. The top 3 is accounted for almost 30% of the listing in the states. While, the top ten accounts for 58% of the listings.
+
+### Numerical
+
+House price ranges from \$1 to \$515,000,000 with mean of \$572235 and median of \$379000. Since the median is less than the mean suggesting the distribution is right skewed. We will now remove the outliers since the upper extreme are very high using Median + 3*IQR
+
+```{r price outliers}
+price_outl = median(df_clean$price) + IQR(df_clean$price)*3
+
+price_plot = df_clean |> filter(price <= price_outl) |> ggplot(aes(price)) + geom_density() + ggtitle("Distribution of Price Without Outliers") 
+price_plot + geom_vline(aes(xintercept = mean(df_clean$price)),
+                        color="blue", linetype="dashed", size=0.5) + theme_classic() 
+
+df_clean = df_clean |> filter(price <= price_outl)
+```
+```{r bed}
+df_clean |> filter(bed <= 10) |> ggplot(aes(x=bed)) + geom_histogram(bin = 10, binwidth = 1, fill = "white", color ="blue") + ggtitle("Histogram of Houses with Less than 11 Bedrooms") + theme_classic()
+```
+The number of bedrooms ranges from 1 to 444. However, less than 0.1% of the listed properties have more than 10 beds. Therefore will look at the distribution 10 or less bed rooms. 
+```{r bath}
+df_clean |> filter(bath < 8) |> ggplot(aes(x=bath)) + geom_histogram(binwidth = 1, fill = "white", color ="blue") + ggtitle("Histogram of Houses with Less than 8 Bathrooms") + theme_classic()
+```
+The number of bedrooms ranges from 1 to 222. Similar to above, less than 0.1% of the listed properties have more than 7 beds. We will also look at the distribution of 7 or less bath rooms.
+```{r acre_lot}
+acre_outl = median(df_clean$acre_lot) + 3*IQR(df_clean$acre_lot)
+df_clean |> filter(acre_lot <= acre_outl) |> ggplot(aes(acre_lot)) + geom_density() + ggtitle("Distribution of Land Size Without Outliers") + theme_classic()
+
+df_clean = df_clean |> filter(acre_lot <= acre_outl)
+```
+The land size of the property ranges from 0 to 100,000 acres. House with 0 acres are probably due to rounding down from any values less than 0.004, which corresponds to 174 sq ft.
+
+```{r house_size}
+house_outl = median(df_clean$house_size) + 3*IQR(df_clean$house_size)
+df_clean |> filter(house_size <= house_outl) |> ggplot(aes(house_size)) + geom_density(color = "blue", fill = "lightblue") + ggtitle("Distribution of house_size Without Outliers") + theme_classic() + geom_vline(aes(xintercept = mean(df_clean$house_size)),
+                        color="red", linetype="dashed", size=0.5) + theme_classic() +
+  annotate(
+    "text",
+    x = mean(df_clean$house_size) + 200,  # adjust horizontal position
+    y = 0.0005,           # adjust vertical position based on your plot
+    label = paste0("Mean = ", round(mean(df_clean$house_size),0)),
+    color = "red",
+    size = 3,
+    hjust = 0)
+
+df_clean = df_clean |> filter(house_size <= house_outl)
+```
+The livable size ranges from 100 to 1560780. We will use Median + IQR*1.5 for outliers.
+```{r linear regression}
+# Predict price
+lm_fit = lm(price ~ bed + bath +acre_lot +house_size, data=df_clean)
+summary(lm_fit)
+```
+```{r functions }
+f = function(a){
+  return (digamma(a)-log(a)+log(mean(df_house$house_size))-mean(df_house$ln_house_size))
+}
+
+a_approx = function(a,b,e){
+  mid = (a+b)/2
+  while (abs(f(mid)) > e){
+    if (f(mid) < 0){
+      a = mid
+    }
+    else{
+      b = mid
+    }
+      mid = (a+b)/2
+    
+  }
+  return (mid)
+}
+
+
+```
+```{r Q1. estimate house_size}
+df_house = df_clean |> filter(house_size <= house_outl) |> mutate(ln_house_size = log(house_size))
+a_hat_1 = 0.5*1/(log(mean(df_house$house_size))-mean(df_house$ln_house_size))
+b_hat_1 = mean(df_house$house_size)/a_hat_1
+
+
+
+p1 = ggplot(data=df_house,aes(house_size)) +geom_density(aes(color = "house_size"), fill = "lightblue") +  # density of the data
+  stat_function(
+    fun = dgamma,
+    args = list(shape = a_hat_1, scale = b_hat_1),
+    aes(color = "Gamma MLE"),
+    size = 1) +
+    scale_color_manual(
+    name = "Distribution",  # Legend title
+    values = c("Gamma MLE" = "red",
+               "house_size" = "blue")) +
+    ggtitle("Distribution of house_size and Fitted Gamma Distribution") +
+    theme_classic() 
+a_hat_2 = a_approx(a_hat_1,7,1e-5)
+b_hat_2 = mean(df_house$house_size)/a_hat_2
+
+p2 = ggplot(data=df_house,aes(house_size)) +geom_density(aes(color = "house_size"), fill = "lightblue") +  # density of the data
+  stat_function(
+    fun = dgamma,
+    args = list(shape = a_hat_2, scale = b_hat_2),
+    aes(color = "Gamma MLE"),
+    size = 1) +
+    scale_color_manual(
+    name = "Distribution",  # Legend title
+    values = c("Gamma MLE" = "red",
+               "house_size" = "blue")) +
+    ggtitle("Distribution of house_size and Fitted Gamma Distribution") +
+    theme_classic()  
+
+library(ggpubr)
+ggarrange(p1,p2, ncol = 1, nrow = 2)
+
+p2 +  stat_function(
+    fun = dlnorm,
+    args = list(meanlog = mean(df_house$ln_house_size), sdlog = sd(df_house$ln_house_size)),
+    aes(color = "LogNormal MLE"),
+    size = 1) +
+    stat_function(
+    fun = dgamma,
+    args = list(shape = a_hat_2, scale = b_hat_2),
+    aes(color = "Gamma MLE"),
+    size = 0.5) +
+    scale_color_manual(
+    name = "Distribution",  # Legend title
+    values = c("Gamma MLE" = "red",
+               "LogNormal MLE" = "purple",
+               "house_size" = "blue")) +
+    ggtitle("Distribution of house_size and Estimated Distributions") +
+    theme_classic()
+
+```
+```{r q2. Hypothesis tessting}
+# Define East Coast and West Coast
+east_cost = c("Maine", 
+  "New Hampshire", 
+  "Massachusetts", 
+  "Rhode Island", 
+  "Connecticut", 
+  "New York", 
+  "New Jersey", 
+  "Delaware", 
+  "Maryland", 
+  "Virginia", 
+  "North Carolina", 
+  "South Carolina", 
+  "Georgia",  
+  "Florida")
+west_cost = c("California", "Oregon", "Washington")
+
+
+
+df_clean = df_clean |> mutate(coast=case_when(state %in% east_cost ~ "East Coast", state %in% west_cost ~ "West Coast",.default = "Other"))
+
+
+# Null Hycoast# Null Hypothesis, there is no difference between the price of the coasts
+# Alternative Hypothesis: West coast is more expensive
+
+coast_df = df_clean |> group_by(coast) |> summarise(avg = mean(price), sd = sd(price), n=n()) |> filter(coast != "Other")
+diff_coast = coast_df$avg[2] - coast_df$avg[1]
+sd_coast = sqrt((coast_df$sd[1]^2/coast_df$n[1]) + (coast_df$sd[2]^2/coast_df$n[2]))
+z_score = diff_coast/sd_coast
+
+df_clean |> group_by(state) |> summarise(avg = mean(price), sd = sd(price), n=n())
+
+# Do you get more land and livable space in the east coast
+
+house_size_df = df_clean |> group_by(coast) |> summarise(avg = mean(house_size), var = var(house_size), n=n()) |> filter(coast != "Other")
+diff_house = house_size_df$avg[1] - house_size_df$avg[2]
+sd_house = sqrt((house_size_df$var[1]/house_size_df$n[1]) + (house_size_df$var[2]/house_size_df$n[2]))
+z_score_house = diff_house/sd_house
+
+acre_df = df_clean |> group_by(coast) |> summarise(avg = mean(acre_lot), var = var(acre_lot), n=n()) |> filter(coast != "Other")
+diff_acre = acre_df$avg[1] - acre_df$avg[2]
+sd_acre = sqrt((acre_df$var[1]/acre_df$n[1]) + (acre_df$var[2]/acre_df$n[2]))
+z_score_acre = diff_acre/sd_acre
+```
+```{r q3. Hypothesis tessting Cali vs Tex}
+# Define East Coast and West Coast livable
+df_clean |> group_by(coast) |> summarise(avg_live = mean(house_size), avg_land = mean(acre_lot), n=n()) |> filter(coast != "Other")
+
+# Null Hypothesis, there is no difference
+# Alternative Hypothesis: there is a difference.
+
+coast_df = df_clean |> group_by(coast) |> summarise(avg = mean(price), sd = sd(price), n=n()) |> filter(coast != "Other")
+coast_df
+diff_coast = coast_df$avg[1] - coast_df$avg[2]
+sd_coast = sqrt((coast_df$sd[1]^2/coast_df$n[1]) + (coast_df$sd[2]^2/coast_df$n[2]))
+z_score = diff_coast/sd_coast
+
+df_clean |> group_by(state) |> summarise(avg = mean(price), sd = sd(price), n=n())
+```
+```{r}
+plot(density(na.omit(df$price)), main ="Distribution of Price")
+hist(na.omit(df$price), main = "Distribution of house_price")
+```
+```{r}
+h1 = ggplot(df, aes(x=bed)) + geom_histogram() 
+h2 = ggplot(df, aes(x=bath)) + geom_histogram()
+h3 = ggplot(df, aes(x=house_size)) + geom_histogram()
+h4 = ggplot(df, aes(x=acre_lot)) + geom_histogram()
+h5 = ggplot(df, aes(x=price)) + geom_histogram()
+ggarrange(h1,h2,h3,h4,h5, ncol = 3, nrow = 2, labels=c("bed","bath","house_size","acre_lot","price"))
+```
+```{r}
+bed_outl = median(df_clean$bed) + 3*IQR(df_clean$bed)
+bath_outl = median(df_clean$bath) + 3*IQR(df_clean$bath)
+
+df_clean = df_clean |> filter(bed <= bed_outl, bath <= bath_outl)
+h1 = ggplot(df_clean, aes(x=bed)) + geom_histogram() 
+h2 = ggplot(df_clean, aes(x=bath)) + geom_histogram()
+h3 = ggplot(df_clean, aes(x=house_size)) + geom_histogram()
+h4 = ggplot(df_clean, aes(x=acre_lot)) + geom_histogram()
+h5 = ggplot(df_clean, aes(x=price)) + geom_histogram()
+ggarrange(h1,h2,h3,h4,h5, ncol = 3, nrow = 2, labels=c("bed","bath","house_size","acre_lot","price"))
+
+df_clean |> count(bath)
+```
+```{r}
+df |> filter(bath < 10) #|> summarise(mean(bath))
+
+df_clean |> filter(city %in% c("Houston","Sacramento","Philadelphia")) |> group_by(status,city) |> summarise(count =n())
+
+df_clean |> filter(city %in% c("Tucson","Phoenix","Philadelphia")) |> group_by(status,city) |> summarise(count =n())
+
+df_clean |> count(city) |> arrange(desc(n))
+
+x = matrix(c(6795,5397,1330,9901,1706,3581), nrow=3, ncol=2)
+chisq.test(x)
+rownames(x) = c("Houston","Sacramento","Philadelphia")
+colnames(x) = c("for_sale","sold")
+prop.test(x)
+outer(rowSums(x),colSums(x))/sum(x)
+
+```
